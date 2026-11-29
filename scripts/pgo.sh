@@ -27,7 +27,7 @@ ninja -C "$b" -j"$JOBS" clang lld
 
 rm -rf "$b/profiles"
 mkdir -p "$b/profiles"
-"$(dirname "${BASH_SOURCE[0]}")/train-kernel.sh" "$b/bin" "${TRAIN_BUDGET_MIN:-110}"
+"$(dirname "${BASH_SOURCE[0]}")/train-kernel.sh" "$b/bin" "${TRAIN_BUDGET_MIN:-90}"
 
 shopt -s nullglob
 raw=("$b"/profiles/*.profraw)

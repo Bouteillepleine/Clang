@@ -66,6 +66,7 @@ jobs:
       binutils: ${{ steps.r.outputs.binutils }}
       release: ${{ steps.r.outputs.release }}
       date: ${{ steps.r.outputs.date }}
+      k_s1: ${{ steps.r.outputs.k_s1 }}
       k_stage1: ${{ steps.r.outputs.k_stage1 }}
       k_final: ${{ steps.r.outputs.k_final }}
       k_bolt: ${{ steps.r.outputs.k_bolt }}
@@ -117,7 +118,8 @@ jobs:
           h() { cat "$@" | sha256sum | cut -c1-16; }
           s="scripts"
           cfg="t$(echo "$TARGETS" | tr -d ';')-pgo$IN_PGO"
-          k1="s1-$sha-$cfg-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh)"
+          ks1="s1only-$sha-$(h $s/common.sh $s/stage1.sh)"
+          k1="pgo-$sha-$cfg-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh)"
           kf="fin-$sha-$cfg-lto$IN_LTO-mlgo$IN_MLGO-bolt$IN_BOLT-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh $s/final.sh $s/mlgo.sh)"
           kb="bolt-${kf#fin-}-$(h $s/bolt.sh)"
           ku="bu-$(h $s/common.sh $s/binutils.sh)"
@@ -125,12 +127,11 @@ jobs:
             echo "skip=$skip"; echo "sha=$sha"; echo "series=$series"
             echo "pgo=$IN_PGO"; echo "lto=$IN_LTO"; echo "bolt=$IN_BOLT"; echo "mlgo=$IN_MLGO"
             echo "binutils=$IN_BINUTILS"; echo "release=$IN_RELEASE"; echo "date=$(date -u +%Y%m%d)"
-            echo "k_stage1=$k1"; echo "k_final=$kf"; echo "k_bolt=$kb"; echo "k_binutils=$ku"
+            echo "k_s1=$ks1"; echo "k_stage1=$k1"; echo "k_final=$kf"; echo "k_bolt=$kb"; echo "k_binutils=$ku"
           } | tee -a "$GITHUB_OUTPUT"
           echo "### LLVM \`$llvm\` → \`$sha\` (series $series)" >>"$GITHUB_STEP_SUMMARY"
 
   stage1:
-    name: stage1 + PGO
     needs: prep
     if: needs.prep.outputs.skip != 'true'
     runs-on: ubuntu-22.04
@@ -140,8 +141,47 @@ jobs:
       - id: have
         uses: actions/cache/restore@v4
         with:
+          path: /opt/zw/stage1
+          key: ${{ needs.prep.outputs.k_s1 }}
+          lookup-only: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/ccache
+          key: ccache-s1-${{ needs.prep.outputs.series }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-s1-${{ needs.prep.outputs.series }}-
+            ccache-${{ needs.prep.outputs.series }}-
+      - name: stage 1
+        if: steps.have.outputs.cache-hit != 'true'
+        env:
+          LLVM_SHA: ${{ needs.prep.outputs.sha }}
+        run: ./scripts/stage1.sh
+      - if: always() && steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/zw/ccache
+          key: ccache-s1-${{ needs.prep.outputs.series }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/zw/stage1
+          key: ${{ needs.prep.outputs.k_s1 }}
+
+  pgo:
+    name: PGO (instrumented + kernel training)
+    needs: [prep, stage1]
+    if: needs.prep.outputs.pgo == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - id: have
+        uses: actions/cache/restore@v4
+        with:
           path: |
-            /opt/zw/stage1
             /opt/zw/clang.profdata
             /opt/zw/linux-version.txt
           key: ${{ needs.prep.outputs.k_stage1 }}
@@ -151,16 +191,19 @@ jobs:
       - if: steps.have.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
         with:
+          path: /opt/zw/stage1
+          key: ${{ needs.prep.outputs.k_s1 }}
+          fail-on-cache-miss: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
           path: /opt/zw/ccache
-          key: ccache-${{ needs.prep.outputs.series }}-${{ github.run_id }}
-          restore-keys: ccache-${{ needs.prep.outputs.series }}-
-      - name: stage 1
-        if: steps.have.outputs.cache-hit != 'true'
-        env:
-          LLVM_SHA: ${{ needs.prep.outputs.sha }}
-        run: ./scripts/stage1.sh
+          key: ccache-pgo-${{ needs.prep.outputs.series }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-pgo-${{ needs.prep.outputs.series }}-
+            ccache-${{ needs.prep.outputs.series }}-
       - name: instrumented build + kernel training
-        if: steps.have.outputs.cache-hit != 'true' && needs.prep.outputs.pgo == 'true'
+        if: steps.have.outputs.cache-hit != 'true'
         env:
           LLVM_SHA: ${{ needs.prep.outputs.sha }}
         run: ./scripts/pgo.sh
@@ -168,14 +211,11 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /opt/zw/ccache
-          key: ccache-${{ needs.prep.outputs.series }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - if: steps.have.outputs.cache-hit != 'true'
-        run: touch /opt/zw/clang.profdata /opt/zw/linux-version.txt
+          key: ccache-pgo-${{ needs.prep.outputs.series }}-${{ github.run_id }}-${{ github.run_attempt }}
       - if: steps.have.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            /opt/zw/stage1
             /opt/zw/clang.profdata
             /opt/zw/linux-version.txt
           key: ${{ needs.prep.outputs.k_stage1 }}
@@ -206,7 +246,10 @@ jobs:
           key: ${{ needs.prep.outputs.k_binutils }}
 
   final:
-    needs: [prep, stage1]
+    needs: [prep, stage1, pgo]
+    if: >-
+      always() && needs.stage1.result == 'success' &&
+      (needs.pgo.result == 'success' || needs.pgo.result == 'skipped')
     runs-on: ubuntu-22.04
     timeout-minutes: 355
     steps:
@@ -222,8 +265,13 @@ jobs:
       - if: steps.have.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
         with:
+          path: /opt/zw/stage1
+          key: ${{ needs.prep.outputs.k_s1 }}
+          fail-on-cache-miss: true
+      - if: steps.have.outputs.cache-hit != 'true' && needs.prep.outputs.pgo == 'true'
+        uses: actions/cache/restore@v4
+        with:
           path: |
-            /opt/zw/stage1
             /opt/zw/clang.profdata
             /opt/zw/linux-version.txt
           key: ${{ needs.prep.outputs.k_stage1 }}
@@ -245,7 +293,6 @@ jobs:
           FINAL_CCACHE: "1"
           CCACHE_MAXSIZE: 4G
         run: |
-          [[ -s /opt/zw/clang.profdata ]] || export PGO=false
           ./scripts/final.sh
       - if: failure() && steps.have.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -338,7 +385,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for k in "${{ needs.prep.outputs.k_stage1 }}" "${{ needs.prep.outputs.k_final }}" "${{ needs.prep.outputs.k_bolt }}" "ccache-${{ needs.prep.outputs.k_final }}"; do
+          for k in "${{ needs.prep.outputs.k_s1 }}" "${{ needs.prep.outputs.k_stage1 }}" "${{ needs.prep.outputs.k_final }}" "${{ needs.prep.outputs.k_bolt }}" "ccache-${{ needs.prep.outputs.k_final }}"; do
             gh cache delete "$k" -R "$GITHUB_REPOSITORY" 2>/dev/null || true
           done
           gh cache list -R "$GITHUB_REPOSITORY" -L 100 --json key -q '.[].key' | grep "^ccache-${{ needs.prep.outputs.k_final }}-" |
