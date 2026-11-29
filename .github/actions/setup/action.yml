@@ -1,0 +1,55 @@
+name: setup
+description: Disk, host packages and pinned build tools for the Clang build
+inputs:
+  free-disk:
+    description: Remove preinstalled SDKs to make room
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        FREE_DISK: ${{ inputs.free-disk }}
+      run: |
+        set -euo pipefail
+        if [[ "$FREE_DISK" == true ]]; then
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /usr/local/share/boost /usr/local/share/powershell /usr/local/share/chromium /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/node_modules /opt/microsoft /opt/google /opt/az /usr/lib/jvm || true
+          sudo docker image prune -a -f >/dev/null 2>&1 || true
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile /swapfile || true
+        fi
+        root_free=$(df --output=avail -k / | tail -n1)
+        mnt_free=$(df --output=avail -k /mnt 2>/dev/null | tail -n1 || echo 0)
+        base=/zw-root
+        if (( mnt_free > root_free )); then base=/mnt/zw; fi
+        sudo mkdir -p "$base" "$WORK"
+        sudo chown "$(id -u):$(id -g)" "$base" "$WORK"
+        [[ "$base" == "$WORK" ]] || sudo mount --bind "$base" "$WORK"
+        if [[ "$FREE_DISK" == true ]]; then
+          sudo fallocate -l 8G "$base/swap" && sudo chmod 600 "$base/swap" && sudo mkswap "$base/swap" >/dev/null && sudo swapon "$base/swap" || true
+        fi
+        df -h / /mnt "$WORK" 2>/dev/null || true
+        free -g
+    - shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get -qq update
+        sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends \
+          bc bison ccache clang cpio file flex git libelf-dev libssl-dev libzstd-dev lld pigz \
+          python3-venv texinfo zlib1g-dev xz-utils >/dev/null
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - shell: bash
+      run: |
+        set -euo pipefail
+        python3 -m venv "$RUNNER_TEMP/tools"
+        "$RUNNER_TEMP/tools/bin/pip" install -q "cmake==3.31.*" "ninja==1.13.*"
+        echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
+        echo "MLGO_PYTHON=$(command -v python3)" >>"$GITHUB_ENV"
+        "$RUNNER_TEMP/tools/bin/cmake" --version | head -n1
+        "$RUNNER_TEMP/tools/bin/ninja" --version
+        clang --version | head -n1
+        ld.lld --version

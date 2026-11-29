@@ -1,0 +1,345 @@
+name: Build Clang
+
+on:
+  workflow_dispatch:
+    inputs:
+      llvm:
+        description: "stable (latest llvmorg release), main, or any llvm-project branch/tag/SHA"
+        default: stable
+      pgo:
+        description: "IR PGO trained on Linux kernel builds"
+        type: boolean
+        default: true
+      lto:
+        description: "LTO for the final toolchain"
+        type: choice
+        options: [thin, none]
+        default: thin
+      bolt:
+        description: "BOLT the final clang binary"
+        type: boolean
+        default: true
+      mlgo:
+        description: "Embed the MLGO inliner and regalloc-eviction models"
+        type: boolean
+        default: true
+      binutils:
+        description: "Bundle GNU binutils (aarch64-linux-gnu, arm-linux-gnueabi)"
+        type: boolean
+        default: true
+      release:
+        description: "Publish a release and update Clang-*-link.txt"
+        type: boolean
+        default: true
+      force:
+        description: "Build even if this LLVM commit is already released"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 1 * * 6"
+    - cron: "0 1 * * 3"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: build-${{ inputs.llvm || github.event.schedule }}
+  cancel-in-progress: false
+
+env:
+  WORK: /opt/zw
+  TARGETS: AArch64;ARM;X86
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  prep:
+    runs-on: ubuntu-22.04
+    outputs:
+      skip: ${{ steps.r.outputs.skip }}
+      sha: ${{ steps.r.outputs.sha }}
+      series: ${{ steps.r.outputs.series }}
+      pgo: ${{ steps.r.outputs.pgo }}
+      lto: ${{ steps.r.outputs.lto }}
+      bolt: ${{ steps.r.outputs.bolt }}
+      mlgo: ${{ steps.r.outputs.mlgo }}
+      binutils: ${{ steps.r.outputs.binutils }}
+      release: ${{ steps.r.outputs.release }}
+      date: ${{ steps.r.outputs.date }}
+      k_stage1: ${{ steps.r.outputs.k_stage1 }}
+      k_final: ${{ steps.r.outputs.k_final }}
+      k_bolt: ${{ steps.r.outputs.k_bolt }}
+      k_binutils: ${{ steps.r.outputs.k_binutils }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_LLVM: ${{ inputs.llvm }}
+          IN_PGO: ${{ inputs.pgo }}
+          IN_LTO: ${{ inputs.lto }}
+          IN_BOLT: ${{ inputs.bolt }}
+          IN_MLGO: ${{ inputs.mlgo }}
+          IN_BINUTILS: ${{ inputs.binutils }}
+          IN_RELEASE: ${{ inputs.release }}
+          IN_FORCE: ${{ inputs.force }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          llvm="${IN_LLVM:-stable}"
+          if [[ -n "$SCHEDULE" ]]; then
+            [[ "$SCHEDULE" == "0 1 * * 3" ]] && llvm=main || llvm=stable
+            IN_PGO=true IN_LTO=thin IN_BOLT=true IN_MLGO=true IN_BINUTILS=true IN_RELEASE=true IN_FORCE=false
+          fi
+          api() { gh api "$@"; }
+          case "$llvm" in
+            stable)
+              tag="$(api 'repos/llvm/llvm-project/releases?per_page=30' -q '[.[] | select(.prerelease == false and .draft == false) | .tag_name | select(test("^llvmorg-[0-9]+\\.[0-9]+\\.[0-9]+$"))] | sort_by(ltrimstr("llvmorg-") | split(".") | map(tonumber)) | last')"
+              [[ -n "$tag" && "$tag" != null ]] || { echo "::error::no stable LLVM release found"; exit 1; }
+              sha="$(api "repos/llvm/llvm-project/commits/$tag" -q .sha)"
+              series="${tag#llvmorg-}"; series="${series%%.*}"
+              ;;
+            main)
+              sha="$(api repos/llvm/llvm-project/commits/main -q .sha)"; series=main ;;
+            *)
+              sha="$(api "repos/llvm/llvm-project/commits/$llvm" -q .sha)"
+              series="$(gh api "repos/llvm/llvm-project/contents/cmake/Modules/LLVMVersion.cmake?ref=$sha" -q .content | base64 -d | sed -n 's/^ *set(LLVM_VERSION_MAJOR \([0-9]*\))/\1/p')"
+              [[ "$llvm" == main ]] || [[ -n "$series" ]] || series=custom
+              ;;
+          esac
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve '$llvm'"; exit 1; }
+          skip=false
+          if [[ "$IN_FORCE" != true && "$IN_RELEASE" == true && -f "Clang-$series-commit.txt" ]] &&
+             [[ "$(cat "Clang-$series-commit.txt")" == "$sha" ]]; then
+            echo "::notice::llvm $sha is already the published Clang-$series build"
+            skip=true
+          fi
+          h() { cat "$@" | sha256sum | cut -c1-16; }
+          s="scripts"
+          cfg="t$(echo "$TARGETS" | tr -d ';')-pgo$IN_PGO"
+          k1="s1-$sha-$cfg-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh)"
+          kf="fin-$sha-$cfg-lto$IN_LTO-mlgo$IN_MLGO-bolt$IN_BOLT-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh $s/final.sh $s/mlgo.sh)"
+          kb="bolt-${kf#fin-}-$(h $s/bolt.sh)"
+          ku="bu-$(h $s/common.sh $s/binutils.sh)"
+          {
+            echo "skip=$skip"; echo "sha=$sha"; echo "series=$series"
+            echo "pgo=$IN_PGO"; echo "lto=$IN_LTO"; echo "bolt=$IN_BOLT"; echo "mlgo=$IN_MLGO"
+            echo "binutils=$IN_BINUTILS"; echo "release=$IN_RELEASE"; echo "date=$(date -u +%Y%m%d)"
+            echo "k_stage1=$k1"; echo "k_final=$kf"; echo "k_bolt=$kb"; echo "k_binutils=$ku"
+          } | tee -a "$GITHUB_OUTPUT"
+          echo "### LLVM \`$llvm\` → \`$sha\` (series $series)" >>"$GITHUB_STEP_SUMMARY"
+
+  stage1:
+    name: stage1 + PGO
+    needs: prep
+    if: needs.prep.outputs.skip != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - id: have
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /opt/zw/stage1
+            /opt/zw/clang.profdata
+            /opt/zw/linux-version.txt
+          key: ${{ needs.prep.outputs.k_stage1 }}
+          lookup-only: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/ccache
+          key: ccache-${{ needs.prep.outputs.series }}-${{ github.run_id }}
+          restore-keys: ccache-${{ needs.prep.outputs.series }}-
+      - name: stage 1
+        if: steps.have.outputs.cache-hit != 'true'
+        env:
+          LLVM_SHA: ${{ needs.prep.outputs.sha }}
+        run: ./scripts/stage1.sh
+      - name: instrumented build + kernel training
+        if: steps.have.outputs.cache-hit != 'true' && needs.prep.outputs.pgo == 'true'
+        env:
+          LLVM_SHA: ${{ needs.prep.outputs.sha }}
+        run: ./scripts/pgo.sh
+      - if: always() && steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/zw/ccache
+          key: ccache-${{ needs.prep.outputs.series }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - if: steps.have.outputs.cache-hit != 'true'
+        run: touch /opt/zw/clang.profdata /opt/zw/linux-version.txt
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /opt/zw/stage1
+            /opt/zw/clang.profdata
+            /opt/zw/linux-version.txt
+          key: ${{ needs.prep.outputs.k_stage1 }}
+
+  binutils:
+    needs: prep
+    if: needs.prep.outputs.skip != 'true' && needs.prep.outputs.binutils == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: have
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/binutils
+          key: ${{ needs.prep.outputs.k_binutils }}
+          lookup-only: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+        with:
+          free-disk: "false"
+      - if: steps.have.outputs.cache-hit != 'true'
+        run: ./scripts/binutils.sh
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/zw/binutils
+          key: ${{ needs.prep.outputs.k_binutils }}
+
+  final:
+    needs: [prep, stage1]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - id: have
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/install
+          key: ${{ needs.prep.outputs.k_final }}
+          lookup-only: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /opt/zw/stage1
+            /opt/zw/clang.profdata
+            /opt/zw/linux-version.txt
+          key: ${{ needs.prep.outputs.k_stage1 }}
+          fail-on-cache-miss: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/ccache
+          key: ccache-${{ needs.prep.outputs.k_final }}
+          restore-keys: ccache-${{ needs.prep.outputs.k_final }}
+      - name: final toolchain
+        if: steps.have.outputs.cache-hit != 'true'
+        env:
+          LLVM_SHA: ${{ needs.prep.outputs.sha }}
+          PGO: ${{ needs.prep.outputs.pgo }}
+          LTO: ${{ needs.prep.outputs.lto }}
+          MLGO: ${{ needs.prep.outputs.mlgo }}
+          BOLT: ${{ needs.prep.outputs.bolt }}
+          FINAL_CCACHE: "1"
+          CCACHE_MAXSIZE: 4G
+        run: |
+          [[ -s /opt/zw/clang.profdata ]] || export PGO=false
+          ./scripts/final.sh
+      - if: failure() && steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/zw/ccache
+          key: ccache-${{ needs.prep.outputs.k_final }}-${{ github.run_attempt }}
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/zw/install
+          key: ${{ needs.prep.outputs.k_final }}
+
+  bolt:
+    needs: [prep, final]
+    if: needs.prep.outputs.bolt == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - id: have
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/install
+          key: ${{ needs.prep.outputs.k_bolt }}
+          lookup-only: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/install
+          key: ${{ needs.prep.outputs.k_final }}
+          fail-on-cache-miss: true
+      - if: steps.have.outputs.cache-hit != 'true'
+        run: ./scripts/bolt.sh
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/zw/install
+          key: ${{ needs.prep.outputs.k_bolt }}
+
+  publish:
+    needs: [prep, final, bolt, binutils]
+    if: >-
+      always() && needs.final.result == 'success' &&
+      (needs.bolt.result == 'success' || needs.bolt.result == 'skipped') &&
+      (needs.binutils.result == 'success' || needs.binutils.result == 'skipped')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          free-disk: "false"
+      - uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/install
+          key: ${{ needs.prep.outputs.bolt == 'true' && needs.prep.outputs.k_bolt || needs.prep.outputs.k_final }}
+          fail-on-cache-miss: true
+      - if: needs.prep.outputs.binutils == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/zw/binutils
+          key: ${{ needs.prep.outputs.k_binutils }}
+          fail-on-cache-miss: true
+      - name: package
+        id: pkg
+        env:
+          BUILD_DATE: ${{ needs.prep.outputs.date }}
+        run: |
+          tarball="$(./scripts/package.sh "$RUNNER_TEMP/out" | tail -n1)"
+          echo "tarball=$tarball" >>"$GITHUB_OUTPUT"
+      - name: verify
+        run: |
+          source scripts/common.sh
+          fetch_linux
+          ./scripts/verify.sh /opt/zw/install "$RUNNER_TEMP/verify.md"
+          cat "$RUNNER_TEMP/verify.md" >>"$GITHUB_STEP_SUMMARY"
+      - name: release
+        if: needs.prep.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERIES: ${{ needs.prep.outputs.series }}
+          SHA: ${{ needs.prep.outputs.sha }}
+          DATE: ${{ needs.prep.outputs.date }}
+          TARBALL: ${{ steps.pkg.outputs.tarball }}
+        run: ./scripts/publish.sh
+      - name: drop handoff caches
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for k in "${{ needs.prep.outputs.k_stage1 }}" "${{ needs.prep.outputs.k_final }}" "${{ needs.prep.outputs.k_bolt }}" "ccache-${{ needs.prep.outputs.k_final }}"; do
+            gh cache delete "$k" -R "$GITHUB_REPOSITORY" 2>/dev/null || true
+          done
+          gh cache list -R "$GITHUB_REPOSITORY" -L 100 --json key -q '.[].key' | grep "^ccache-${{ needs.prep.outputs.k_final }}-" |
+            xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY" || true
