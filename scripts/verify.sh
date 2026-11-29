@@ -34,9 +34,10 @@ mlgo_differs() {
         ! cmp -s "$t/base.o" "$t/ml.o"
 }
 afdo() {
-    printf 'f:1000:10\n 1: 100\n 2: 1000\nh:200:10\n 1: 100\n' >"$t/s.prof"
+    printf 'sha256_blocks:1000:10\n 1: 100\n 2: 1000\nh:200:10\n 1: 100\n' >"$t/s.prof"
     "$bin/llvm-profdata" merge --sample --extbinary "$t/s.prof" -o "$t/s.afdo" &&
         "$cc" "${a64[@]}" -O2 -fprofile-sample-use="$t/s.afdo" -fdebug-info-for-profiling \
+            -mllvm -enable-fs-discriminator=true -mllvm -improved-fs-discriminator=true \
             -funique-internal-linkage-names -ffunction-sections -fsplit-machine-functions \
             -c "$t/p.c" -o /dev/null
 }

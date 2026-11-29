@@ -17,7 +17,7 @@ log "Stripping"
 # Executables and shared objects only; archives and crt objects keep their symbols.
 while IFS= read -r -d '' f; do
     case "$(file -b "$f")" in
-        ELF*executable* | ELF*shared\ object*) "$bin/llvm-strip" --strip-all "$f" 2>/dev/null || true ;;
+        ELF*executable* | ELF*shared\ object*) "$bin/llvm-strip" --strip-all --keep-section=.note.bolt_info "$f" ;;
     esac
 done < <(find "$p" -type f -print0)
 
