@@ -34,7 +34,7 @@ notes="$(mktemp)"
 
 log "Creating release $tag"
 gh release create "$tag" "$TARBALL" "$TARBALL.sha256" -R "$GITHUB_REPOSITORY" \
-    --title "$name-release" --notes-file "$notes" --target "${GITHUB_SHA:-main}"
+    --title "$name-release" --notes-file "$notes" --target main
 
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
