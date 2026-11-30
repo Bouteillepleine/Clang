@@ -363,7 +363,8 @@ jobs:
         env:
           BUILD_DATE: ${{ needs.prep.outputs.date }}
         run: |
-          tarball="$(./scripts/package.sh "$RUNNER_TEMP/out" | tail -n1)"
+          ./scripts/package.sh "$RUNNER_TEMP/out" | tee "$RUNNER_TEMP/package.log"
+          tarball="$(tail -n1 "$RUNNER_TEMP/package.log")"
           echo "tarball=$tarball" >>"$GITHUB_OUTPUT"
       - name: verify
         run: |
