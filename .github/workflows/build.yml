@@ -35,6 +35,9 @@ on:
         description: "Build even if this LLVM commit is already released"
         type: boolean
         default: false
+      series:
+        description: "Pointer series override (Clang-<series>-*.txt), e.g. main for a pinned main SHA"
+        default: ""
   schedule:
     - cron: "0 1 * * 6"
     - cron: "0 1 * * 3"
@@ -84,6 +87,7 @@ jobs:
           IN_BINUTILS: ${{ inputs.binutils }}
           IN_RELEASE: ${{ inputs.release }}
           IN_FORCE: ${{ inputs.force }}
+          IN_SERIES: ${{ inputs.series }}
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
@@ -109,6 +113,10 @@ jobs:
               ;;
           esac
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve '$llvm'"; exit 1; }
+          if [[ -n "${IN_SERIES:-}" ]]; then
+            [[ "$IN_SERIES" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::bad series '$IN_SERIES'"; exit 1; }
+            series="$IN_SERIES"
+          fi
           skip=false
           if [[ "$IN_FORCE" != true && "$IN_RELEASE" == true && -f "Clang-$series-commit.txt" ]] &&
              [[ "$(cat "Clang-$series-commit.txt")" == "$sha" ]]; then
