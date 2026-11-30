@@ -57,5 +57,13 @@ shadow the system ones on `PATH`), dynamic libstdc++ (`NEEDED libstdc++.so.6`).
   [38be85e](https://github.com/llvm/llvm-project/commit/38be85e2fa) (the advisor could pick evictions
   `RAGreedy::evictInterference` treats as illegal). None apply to 23.x as-is; the net change is ported
   in [`patches/23/`](patches/23) and applied before the final stage.
+- **LLVM `main` (24.0.0git) cannot build arm64 kernels that use NEON intrinsics.**
+  [22287cb](https://github.com/llvm/llvm-project/commit/22287cb048) turned the FP8 scale helpers in
+  `arm_vector_types.h` into builtins typed with `uint64_t`; the kernel's `asm/neon-intrinsics.h`
+  redefines `__UINT64_TYPE__` as `unsigned long long`, so `lib/crc/crc64-neon.c`, `lib/raid6/neon*`
+  etc. fail with `conflicting types for '__arm_set_fpm_lscale'`. Linux fixed it on its side in 7.4-rc
+  (ff049836f05f, 14e346032143, a041bdbe1f3a, [ClangBuiltLinux#2185](https://github.com/ClangBuiltLinux/linux/issues/2185));
+  no Android GKI tree has those, so [`patches/24/`](patches/24) reverts 22287cb + 1ac17ec in the toolchain.
+  [`scripts/kernel-neon.c`](scripts/kernel-neon.c) is the verify row for it.
 - There is no released model for the regalloc *priority* advisor; `-regalloc-enable-priority-advisor=release`
   cannot work in any release-mode clang.
