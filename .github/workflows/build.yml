@@ -380,13 +380,3 @@ jobs:
           DATE: ${{ needs.prep.outputs.date }}
           TARBALL: ${{ steps.pkg.outputs.tarball }}
         run: ./scripts/publish.sh
-      - name: drop handoff caches
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for k in "${{ needs.prep.outputs.k_s1 }}" "${{ needs.prep.outputs.k_stage1 }}" "${{ needs.prep.outputs.k_final }}" "${{ needs.prep.outputs.k_bolt }}" "ccache-${{ needs.prep.outputs.k_final }}"; do
-            gh cache delete "$k" -R "$GITHUB_REPOSITORY" 2>/dev/null || true
-          done
-          gh cache list -R "$GITHUB_REPOSITORY" -L 100 --json key -q '.[].key' | grep "^ccache-${{ needs.prep.outputs.k_final }}-" |
-            xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY" || true
