@@ -129,8 +129,9 @@ jobs:
           ks1="s1only-$sha-$(h $s/common.sh $s/stage1.sh)"
           k1="pgo-$sha-$cfg-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh)"
           kf="fin-$sha-$cfg-lto$IN_LTO-mlgo$IN_MLGO-bolt$IN_BOLT-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh $s/final.sh $s/mlgo.sh)"
-          if compgen -G "patches/$series/*.patch" >/dev/null; then
-            kf="$kf-p$(h "$s/patch-llvm.sh" "patches/$series/"*.patch)"
+          major="$(gh api "repos/llvm/llvm-project/contents/cmake/Modules/LLVMVersion.cmake?ref=$sha" -q .content | base64 -d | sed -n 's/^ *set(LLVM_VERSION_MAJOR \([0-9]*\))/\1/p')"
+          if compgen -G "patches/$major/*.patch" >/dev/null; then
+            kf="$kf-p$(h "$s/patch-llvm.sh" "patches/$major/"*.patch)"
           fi
           kb="bolt-${kf#fin-}-$(h $s/bolt.sh)"
           ku="bu-$(h $s/common.sh $s/binutils.sh)"

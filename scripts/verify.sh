@@ -27,6 +27,7 @@ check() {
 
 cp "$(dirname "${BASH_SOURCE[0]}")/probe.c" "$t/p.c"
 cp "$(dirname "${BASH_SOURCE[0]}")/xor-8regs.c" "$t/x.c"
+cp "$(dirname "${BASH_SOURCE[0]}")/kernel-neon.c" "$t/n.c"
 a64=(--target=aarch64-linux-gnu)
 
 mlgo_differs() {
@@ -69,6 +70,8 @@ check req "MLGO inliner (release, -Oz)" "$cc" "${a64[@]}" -Oz -mllvm -enable-ml-
 check req "MLGO via ld.lld under ThinLTO" thinlto_mlgo
 check req "AutoFDO: extbinary profile + -fprofile-sample-use + MFS" afdo
 check req "Propeller: -fbasic-block-address-map (x86_64)" "$cc" --target=x86_64-linux-gnu -O2 -fbasic-block-address-map -c "$t/p.c" -o /dev/null
+check req "arm_neon.h with the kernel's long long int64 (neon-intrinsics.h)" "$cc" "${a64[@]}" -O2 -ffreestanding \
+    -nostdinc -isystem "$("$cc" -print-file-name=include)" -c "$t/n.c" -o /dev/null
 check req "-mcpu=oryon-1" "$cc" "${a64[@]}" -mcpu=oryon-1 -O2 -c "$t/p.c" -o /dev/null
 check req "Polly" "$cc" -O3 -mllvm -polly -c "$t/p.c" -o /dev/null
 check req "ld.lld zstd debug compression" "$cc" "${a64[@]}" -g -fuse-ld=lld -nostdlib -shared -fPIC "$t/p.c" -o "$t/z.so" -Wl,--compress-debug-sections=zstd
