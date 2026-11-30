@@ -23,7 +23,7 @@ args=(
 log "Configuring instrumented stage"
 cmake "${args[@]}"
 log "Building instrumented clang + lld"
-ninja -C "$b" -j"$JOBS" clang lld
+ninja -C "$b" -j"$JOBS" clang lld llvm-ar llvm-nm
 
 rm -rf "$b/profiles"
 mkdir -p "$b/profiles"
