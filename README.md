@@ -66,7 +66,9 @@ prep ─► stage1 + PGO ─► final (ThinLTO+PGO+MLGO) ─► BOLT ─► publ
    └──► binutils ────────────────────────────────────────────┘
 ```
 
-- `Actions → Build Clang → Run workflow`, `llvm` = `stable`, `main`, or any llvm-project ref.
+- `Actions → Build Clang → Run workflow`, `llvm` = `stable`, `main`, or any llvm-project ref
+  (`series` overrides which `Clang-<series>-*.txt` a pinned ref updates, e.g. `main` for a main SHA).
+  Turning `pgo`/`lto`/`bolt` off gives a ~1 h build; the banner always says which features a build has.
 - Scheduled: latest release on Saturdays, `main` on Wednesdays. A commit that is already the
   published build is skipped unless `force` is set.
 - Each stage is cached under a key derived from the LLVM commit and the scripts it depends on, so a
