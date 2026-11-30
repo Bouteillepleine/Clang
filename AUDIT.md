@@ -47,5 +47,15 @@ shadow the system ones on `PATH`), dynamic libstdc++ (`NEEDED libstdc++.so.6`).
   refuses a TF that emits the split layout.
 - `xla_aot_runtime_src` declares `cmake_minimum_required(3.4.3)`; CMake 4 rejects that, hence the
   3.31 pin and `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
+- **LLVM 23.x's release-mode eviction advisor can crash on kernel code.** Linux 7.3.6 arm64
+  defconfig with `-mllvm -regalloc-enable-advisor=release -mcpu=oryon-1` segfaults in the Greedy
+  Register Allocator on `lib/raid/xor/xor-8regs.c` (`xor_gen_8regs`); without MLGO, or with a generic
+  CPU, it compiles. Reduced to [`scripts/xor-8regs.c`](scripts/xor-8regs.c), which `verify.sh` now
+  builds on every release. LLVM `main` does not crash: it carries
+  [9e01927](https://github.com/llvm/llvm-project/commit/9e01927d0a) (infinite spill weights turned
+  normalized features into NaN) and [4e06ffe](https://github.com/llvm/llvm-project/commit/4e06ffe7db) +
+  [38be85e](https://github.com/llvm/llvm-project/commit/38be85e2fa) (the advisor could pick evictions
+  `RAGreedy::evictInterference` treats as illegal). None apply to 23.x as-is; the net change is ported
+  in [`patches/23/`](patches/23) and applied before the final stage.
 - There is no released model for the regalloc *priority* advisor; `-regalloc-enable-priority-advisor=release`
   cannot work in any release-mode clang.

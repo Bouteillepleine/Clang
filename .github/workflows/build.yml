@@ -129,6 +129,9 @@ jobs:
           ks1="s1only-$sha-$(h $s/common.sh $s/stage1.sh)"
           k1="pgo-$sha-$cfg-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh)"
           kf="fin-$sha-$cfg-lto$IN_LTO-mlgo$IN_MLGO-bolt$IN_BOLT-$(h $s/common.sh $s/stage1.sh $s/pgo.sh $s/train-kernel.sh $s/final.sh $s/mlgo.sh)"
+          if compgen -G "patches/$series/*.patch" >/dev/null; then
+            kf="$kf-p$(h "$s/patch-llvm.sh" "patches/$series/"*.patch)"
+          fi
           kb="bolt-${kf#fin-}-$(h $s/bolt.sh)"
           ku="bu-$(h $s/common.sh $s/binutils.sh)"
           {
@@ -290,6 +293,11 @@ jobs:
           path: /opt/zw/ccache
           key: ccache-${{ needs.prep.outputs.k_final }}
           restore-keys: ccache-${{ needs.prep.outputs.k_final }}
+      - name: patch llvm
+        if: steps.have.outputs.cache-hit != 'true'
+        env:
+          LLVM_SHA: ${{ needs.prep.outputs.sha }}
+        run: ./scripts/patch-llvm.sh
       - name: final toolchain
         if: steps.have.outputs.cache-hit != 'true'
         env:
@@ -302,6 +310,10 @@ jobs:
           CCACHE_MAXSIZE: 4G
         run: |
           ./scripts/final.sh
+          for p in /opt/zw/patches/*.patch; do
+            [[ -e "$p" ]] && echo "patch: $(basename "$p")" >>/opt/zw/install/share/zyc/build-info.txt
+          done
+          cat /opt/zw/install/share/zyc/build-info.txt
       - if: failure() && steps.have.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:

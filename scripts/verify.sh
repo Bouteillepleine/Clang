@@ -26,6 +26,7 @@ check() {
 }
 
 cp "$(dirname "${BASH_SOURCE[0]}")/probe.c" "$t/p.c"
+cp "$(dirname "${BASH_SOURCE[0]}")/xor-8regs.c" "$t/x.c"
 a64=(--target=aarch64-linux-gnu)
 
 mlgo_differs() {
@@ -62,6 +63,8 @@ kernel_smoke() {
 check req "clang runs" "$cc" --version
 check req "MLGO regalloc eviction advisor (release)" "$cc" "${a64[@]}" -O2 -mllvm -regalloc-enable-advisor=release -c "$t/p.c" -o /dev/null
 check req "MLGO regalloc changes allocation" mlgo_differs
+check req "MLGO regalloc on kernel xor-8regs (oryon-1, general-regs-only)" "$cc" "${a64[@]}" -O2 -mcpu=oryon-1 \
+    -mgeneral-regs-only -fno-omit-frame-pointer -mllvm -regalloc-enable-advisor=release -c "$t/x.c" -o /dev/null
 check req "MLGO inliner (release, -Oz)" "$cc" "${a64[@]}" -Oz -mllvm -enable-ml-inliner=release -c "$t/p.c" -o /dev/null
 check req "MLGO via ld.lld under ThinLTO" thinlto_mlgo
 check req "AutoFDO: extbinary profile + -fprofile-sample-use + MFS" afdo

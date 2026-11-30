@@ -83,6 +83,8 @@ export LLVM_SHA=$(git ls-remote https://github.com/llvm/llvm-project refs/heads/
 ```
 
 Knobs (env): `PGO`, `LTO` (`thin`/`full`/`none`), `MLGO`, `BOLT`, `TARGETS`, `VENDOR`, `JOBS`, `WORK`.
+Run `./scripts/patch-llvm.sh` before `final.sh` to apply `patches/<llvm-major>/` (23.x: MLGO eviction
+advisor fixes backported from `main`).
 
 See [AUDIT.md](AUDIT.md) for what changed against the upstream ZyC builder and why.
 
