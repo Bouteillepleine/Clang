@@ -1,1 +1,1 @@
-https://github.com/Bouteillepleine/Clang/releases/download/19.1.2-20261130-23-release/Clang-19.1.2-20261130.tar.gz
+https://github.com/Bouteillepleine/Clang/releases/download/19.1.2-20261202-release/Clang-19.1.2-20261202.tar.gz
