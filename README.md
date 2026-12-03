@@ -1,22 +1,22 @@
 # ZyC Clang (Bouteillepleine fork)
 
-Kernel-oriented LLVM/Clang toolchains for x86_64 Linux hosts, built on the
-latest LLVM release and on LLVM `main`, with:
+Kernel-oriented LLVM/Clang toolchains for x86_64 Linux hosts. The current build is
+LLVM 19.1.2 with backported fixes (see [Why 19.1.2](#why-1912)), with:
 
 | Feature | How |
 |---|---|
 | **MLGO** | Google's published release models ([inlining-Oz-v1.2], [regalloc-evict-v1.1]) AOT-compiled into LLVM (`-mllvm -regalloc-enable-advisor=release`, `-mllvm -enable-ml-inliner=release`) |
-| **AutoFDO / Propeller ready** | clang ≥ 23 (`CONFIG_AUTOFDO_CLANG`, `CONFIG_PROPELLER_CLANG`), `llvm-profdata`, `llvm-profgen`, `-fsplit-machine-functions` on arm64 |
+| **AutoFDO / Propeller ready** | `CONFIG_AUTOFDO_CLANG`, `CONFIG_PROPELLER_CLANG`, `llvm-profdata`, `llvm-profgen`, `-fsplit-machine-functions` on arm64 |
 | **PGO** | IR instrumentation, trained on Linux kernel builds (arm64 defconfig, arm64 ThinLTO, arm multi_v7, x86_64) |
 | **ThinLTO** | the toolchain itself is ThinLTO-linked |
-| **BOLT** | `clang` re-laid out with an instrumented kernel-build profile; `llvm-bolt`, `perf2bolt`, `merge-fdata` shipped |
+| **BOLT** | tools shipped (`llvm-bolt`, `perf2bolt`, `merge-fdata`); `clang` itself is not BOLT-optimized (`bolt` input, off by default) |
 | **Polly** | linked into clang/opt (`-mllvm -polly`) |
 | Targets | AArch64, ARM, X86 (`-mcpu=oryon-1` etc.) |
 | Extras | `libclang.so` (bindgen), GNU binutils 2.47 for `aarch64-linux-gnu` / `arm-linux-gnueabi`, zstd in lld |
 | Portability | libstdc++ linked statically, RUNPATH `$ORIGIN/../lib`, built on Ubuntu 22.04 (glibc 2.35) |
 
 `clang --version` shows what a build carries, e.g.
-`ZyC (+pgo, +bolt, +lto, +mlgo, +polly) clang version 23.1.6 (https://github.com/llvm/llvm-project …)`.
+`ZyC (+pgo, +lto, +mlgo, +polly) clang version 19.1.2 (https://github.com/llvm/llvm-project.git 7ba7d8e…)`.
 Every release is checked by [`scripts/verify.sh`](scripts/verify.sh) before it is published; the
 results table is in the release notes.
 
@@ -29,16 +29,25 @@ The `Clang-<series>-link.txt` files always point at the newest build, same layou
 
 | Series | Link | LLVM commit | Date |
 |---|---|---|---|
-| latest release (`23`) | [`Clang-23-link.txt`](Clang-23-link.txt) | [`Clang-23-commit.txt`](Clang-23-commit.txt) | [`Clang-23-lastbuild.txt`](Clang-23-lastbuild.txt) |
-| LLVM `main` | [`Clang-main-link.txt`](Clang-main-link.txt) | [`Clang-main-commit.txt`](Clang-main-commit.txt) | [`Clang-main-lastbuild.txt`](Clang-main-lastbuild.txt) |
+| **19.1.2** (current) | [`Clang-19-link.txt`](Clang-19-link.txt) | [`Clang-19-commit.txt`](Clang-19-commit.txt) | [`Clang-19-lastbuild.txt`](Clang-19-lastbuild.txt) |
+| 23.1.6 (not maintained) | [`Clang-23-link.txt`](Clang-23-link.txt) | [`Clang-23-commit.txt`](Clang-23-commit.txt) | [`Clang-23-lastbuild.txt`](Clang-23-lastbuild.txt) |
+| LLVM `main` (not maintained) | [`Clang-main-link.txt`](Clang-main-link.txt) | [`Clang-main-commit.txt`](Clang-main-commit.txt) | [`Clang-main-lastbuild.txt`](Clang-main-lastbuild.txt) |
 
 ```bash
-mkdir -p clang && curl -fL "$(curl -fsSL https://raw.githubusercontent.com/Bouteillepleine/Clang/main/Clang-main-link.txt)" | tar -xz -C clang
+mkdir -p clang && curl -fL "$(curl -fsSL https://raw.githubusercontent.com/Bouteillepleine/Clang/main/Clang-19-link.txt)" | tar -xz -C clang
 export PATH="$PWD/clang/bin:$PATH"
 ```
 
 The tarball has `bin/clang` at its root, so it is a drop-in for a `zyc_compiler` URL.
 `Clang-10` … `Clang-16` still point at the original ZyCromerZ builds.
+
+### Why 19.1.2
+
+- clang ≥ 19.1.3 turns on `CONFIG_CC_HAS_COUNTED_BY`. On 6.6 (genksyms) that changes KMI CRCs
+  (`icc_*`, `io_uring_cmd_*`), which would stop vendor modules from loading.
+- 23.x crashes in MLGO register allocation during ThinLTO links (`bpf_jit_comp.c`).
+- 24 (`main`) needs a revert to build arm64 kernel NEON code (`__arm_set_fpm_*` builtins).
+- 19.1.3–19.1.7 contain no fix that applies to these kernels.
 
 ## Kernel usage
 
@@ -62,8 +71,8 @@ are unaffected.
 [`.github/workflows/build.yml`](.github/workflows/build.yml) runs the pipeline on GitHub-hosted runners:
 
 ```
-prep ─► stage1 + PGO ─► final (ThinLTO+PGO+MLGO) ─► BOLT ─► publish
-   └──► binutils ────────────────────────────────────────────┘
+prep ─► stage1 + PGO ─► final (ThinLTO+PGO+MLGO) ─► BOLT (optional) ─► publish
+   └──► binutils ───────────────────────────────────────────────────────┘
 ```
 
 - `Actions → Build Clang → Run workflow`, `llvm` = `stable`, `main`, or any llvm-project ref
@@ -77,14 +86,16 @@ prep ─► stage1 + PGO ─► final (ThinLTO+PGO+MLGO) ─► BOLT ─► publ
 Locally (Ubuntu 22.04+, clang, lld, cmake ≥ 3.31, ninja, python3-venv):
 
 ```bash
-export LLVM_SHA=$(git ls-remote https://github.com/llvm/llvm-project refs/heads/main | cut -f1)
-./scripts/stage1.sh && ./scripts/pgo.sh && ./scripts/final.sh && ./scripts/bolt.sh
+export LLVM_SHA=7ba7d8e2f7b6445b60679da826210cdde29eaf8b  # llvmorg-19.1.2
+export BOLT=0
+./scripts/stage1.sh && ./scripts/pgo.sh && ./scripts/patch-llvm.sh && ./scripts/final.sh
 ./scripts/verify.sh work/install
 ```
 
 Knobs (env): `PGO`, `LTO` (`thin`/`full`/`none`), `MLGO`, `BOLT`, `TARGETS`, `VENDOR`, `JOBS`, `WORK`.
-Run `./scripts/patch-llvm.sh` before `final.sh` to apply `patches/<llvm-major>/` (23.x: MLGO eviction
-advisor fixes backported from `main`; 24: revert of the FP8 builtin change that breaks kernel NEON code).
+`patch-llvm.sh` applies `patches/<llvm-major>/` (19 and 23: MLGO eviction advisor fixes backported
+from `main`; 24: revert of the FP8 builtin change that breaks kernel NEON code). `BOLT` defaults to on
+in the scripts and adds `+bolt` to the banner, so set `BOLT=0` unless `bolt.sh` runs after `final.sh`.
 
 See [AUDIT.md](AUDIT.md) for what changed against the upstream ZyC builder and why.
 
