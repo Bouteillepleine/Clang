@@ -5,7 +5,7 @@ on:
     inputs:
       llvm:
         description: "stable (latest llvmorg release), main, or any llvm-project branch/tag/SHA"
-        default: stable
+        default: llvmorg-19.1.2
       pgo:
         description: "IR PGO trained on Linux kernel builds"
         type: boolean
@@ -18,7 +18,7 @@ on:
       bolt:
         description: "BOLT the final clang binary"
         type: boolean
-        default: true
+        default: false
       mlgo:
         description: "Embed the MLGO inliner and regalloc-eviction models"
         type: boolean
@@ -38,16 +38,13 @@ on:
       series:
         description: "Pointer series override (Clang-<series>-*.txt), e.g. main for a pinned main SHA"
         default: ""
-  schedule:
-    - cron: "0 1 * * 6"
-    - cron: "0 1 * * 3"
 
 permissions:
   contents: write
   actions: write
 
 concurrency:
-  group: build-${{ inputs.llvm || github.event.schedule }}
+  group: build-${{ inputs.llvm }}
   cancel-in-progress: false
 
 env:
@@ -88,14 +85,9 @@ jobs:
           IN_RELEASE: ${{ inputs.release }}
           IN_FORCE: ${{ inputs.force }}
           IN_SERIES: ${{ inputs.series }}
-          SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
           llvm="${IN_LLVM:-stable}"
-          if [[ -n "$SCHEDULE" ]]; then
-            [[ "$SCHEDULE" == "0 1 * * 3" ]] && llvm=main || llvm=stable
-            IN_PGO=true IN_LTO=thin IN_BOLT=true IN_MLGO=true IN_BINUTILS=true IN_RELEASE=true IN_FORCE=false
-          fi
           api() { gh api "$@"; }
           case "$llvm" in
             stable)
